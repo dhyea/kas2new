@@ -10,6 +10,12 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(
 let period = localStorage.getItem('kas_period') || todayStr().slice(0,7);
 let user = localStorage.getItem('kas_user') || 'Suami';
 let tab = 'anggaran', online = false;
+// isian form disimpan supaya tidak hilang saat ada update realtime
+let forms = { tx:{}, ef:{} }, filterCat = '';
+const formDate = () => period === todayStr().slice(0,7) ? todayStr() : period+'-01';
+const savedIn = p => sum(S.ef.filter(e=>e.ef_date.startsWith(p)));
+function keep(name){ document.querySelectorAll('[data-f]').forEach(el=>el.addEventListener('input',()=>{ forms[name][el.dataset.f] = el.value; })); }
+const opts = (list, sel) => list.map(o=>`<option ${o===sel?'selected':''}>${esc(o)}</option>`).join('');
 let S = { income:[], categories:[], transactions:[], ef:[], allIncome:[], allTx:[] };
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -65,8 +71,8 @@ const title = t => `<h2 class="section-title">${t}</h2>`;
 const field = (l, html) => `<div class="field"><label>${l}</label>${html}</div>`;
 
 function render(){
-  const income = sum(S.income), spent = sum(S.transactions), bal = income - spent;
-  const tabs = [['anggaran','Amplop Anggaran'],['transaksi','Transaksi'],['laporan','Laporan'],['darurat','Dana Darurat']];
+  const income = sum(S.income), spent = sum(S.transactions), bal = income - spent - savedIn(period);
+  const tabs = [['anggaran','Amplop Anggaran'],['transaksi','Transaksi'],['laporan','Laporan'],['tabungan','Tabungan']];
   document.getElementById('app').innerHTML = `
     <header>
       <div class="brand"><div class="brand-mark">K</div><div><h1>Kas Keluarga</h1><div class="tagline">Sinkron realtime — suami &amp; istri lihat data yang sama</div></div></div>
@@ -77,14 +83,14 @@ function render(){
     </header>
     <div class="month-switch"><button id="prev">‹</button><div class="month-label">${label(period)}</div><button id="next">›</button></div>
     ${!S.categories.length && !S.income.length ? '<div class="copy-prompt"><span>Bulan ini belum ada anggaran/pemasukan.</span><button class="btn-primary" id="copy">Salin dari bulan sebelumnya</button></div>' : ''}
-    <div class="stats">${stat('Total Pemasukan',rp(income))}${stat('Total Pengeluaran',rp(spent))}${stat('Sisa Saldo',rp(bal),bal<0?'negative':'positive')}${stat('Dana Darurat',rp(sum(S.ef)))}</div>
+    <div class="stats">${stat('Total Pemasukan',rp(income))}${stat('Total Pengeluaran',rp(spent))}${stat('Sisa Saldo',rp(bal),bal<0?'negative':'positive')}${stat('Total Tabungan',rp(sum(S.ef)))}</div>
     <div class="tabs">${tabs.map(([k,l])=>`<button class="tab-btn ${tab===k?'active':''}" data-tab="${k}">${l}</button>`).join('')}</div>
     <div id="panel"></div>`;
   on('#user','change',e=>{ user = e.target.value; localStorage.setItem('kas_user',user); });
-  const go = async d => { period = shift(period,d); localStorage.setItem('kas_period',period); await refresh(); };
+  const go = async d => { period = shift(period,d); forms = {tx:{},ef:{}}; localStorage.setItem('kas_period',period); await refresh(); };
   on('#prev','click',()=>go(-1)); on('#next','click',()=>go(1)); on('#copy','click',copyPrevious);
   on('[data-tab]','click',e=>{ tab = e.target.dataset.tab; render(); });
-  ({anggaran, transaksi, laporan, darurat})[tab](document.getElementById('panel'));
+  ({anggaran, transaksi, laporan, tabungan})[tab](document.getElementById('panel'));
 }
 function on(sel, ev, fn){ document.querySelectorAll(sel).forEach(el=>el.addEventListener(ev,fn)); }
 
@@ -119,30 +125,88 @@ function anggaran(panel){
 }
 
 function transaksi(panel){
-  panel.innerHTML = `${title('Tambah Transaksi')}<div class="card form-grid">
-    ${field('Tanggal',`<input type="date" id="date" value="${todayStr()}">`)}
-    ${field('Keterangan','<input id="desc" placeholder="Beli sayur, dll">')}
-    ${field('Kategori',`<select id="cat">${S.categories.map(c=>`<option>${esc(c.name)}</option>`).join('')}</select>`)}
-    ${field('Jumlah (Rp)','<input type="number" id="amount" min="0">')}
-    <button class="btn-primary" id="add">+ Simpan</button></div>
+  const f = forms.tx;
+  const cats = [...new Set([...S.categories.map(c=>c.name), ...(f.category?[f.category]:[])])];
+  panel.innerHTML = `${title(f.id?'Edit Transaksi':'Tambah Transaksi')}<div class="card form-grid">
+    ${field('Tanggal',`<input type="date" data-f="date" id="date" value="${esc(f.date||formDate())}">`)}
+    ${field('Keterangan',`<input data-f="desc" id="desc" placeholder="Beli sayur, dll" value="${esc(f.desc)}">`)}
+    ${field('Kategori',`<select data-f="category" id="cat">${opts(cats,f.category)}</select>`)}
+    ${field('Jumlah (Rp)',`<input type="number" data-f="amount" id="amount" min="0" value="${esc(f.amount)}">`)}
+    <div class="actions"><button class="btn-primary" id="add">${f.id?'Simpan Perubahan':'+ Simpan'}</button>${f.id?'<button class="btn-primary" id="cancel">Batal</button>':''}</div></div>
     ${title('Riwayat Transaksi')}${table(['Tanggal','Keterangan','Kategori','Oleh','Jumlah',''],
-      S.transactions.map(t=>`<tr><td>${esc(t.tx_date)}</td><td>${esc(t.description||'-')}</td><td><span class="cat-tag">${esc(t.category)}</span></td><td>${esc(t.by_user||'-')}</td>${num(t.amount)}<td><button class="x" data-deltx="${t.id}">✕</button></td></tr>`).join(''),
+      S.transactions.map(t=>`<tr><td>${esc(t.tx_date)}</td><td>${esc(t.description||'-')}</td><td><span class="cat-tag">${esc(t.category)}</span></td><td>${esc(t.by_user||'-')}</td>${num(t.amount)}<td style="white-space:nowrap"><button class="x" data-edit="${t.id}" title="Edit">✎ Edit</button> <button class="x" data-deltx="${t.id}" title="Hapus">✕</button></td></tr>`).join(''),
       `<tr><td colspan="4">Total Pengeluaran</td>${num(sum(S.transactions))}<td></td></tr>`)}`;
+  keep('tx');
   on('#add','click',async ()=>{
     const v = id => document.getElementById(id).value;
-    const date = v('date') || todayStr(), category = v('cat'), amount = Number(v('amount'))||0;
+    const date = v('date') || formDate(), category = v('cat'), amount = Number(v('amount'))||0;
     if(!category) return alert('Buat kategori dulu di tab Amplop Anggaran.');
     if(amount<=0) return alert('Isi jumlah pengeluaran terlebih dahulu.');
-    // transaksi masuk ke bulan sesuai tanggalnya
-    const previous = period; period = date.slice(0,7);
-    if(!await save(db.from('transactions').insert({period, tx_date:date, description:v('desc').trim(), category, amount, by_user:user}))) period = previous;
+    const previous = period, draft = forms.tx, id = draft.id;
+    period = date.slice(0,7); forms.tx = {};
+    const row = {period, tx_date:date, description:v('desc').trim(), category, amount};
+    const ok = await save(id ? db.from('transactions').update(row).eq('id',id) : db.from('transactions').insert({...row, by_user:user}));
+    if(!ok){ period = previous; forms.tx = draft; render(); }
+  });
+  on('#cancel','click',()=>{ forms.tx = {}; render(); });
+  on('[data-edit]','click',e=>{
+    const t = S.transactions.find(x=>String(x.id)===e.target.dataset.edit);
+    forms.tx = {id:t.id, date:t.tx_date, desc:t.description||'', category:t.category, amount:t.amount};
+    render(); window.scrollTo({top:0,behavior:'smooth'});
   });
   on('[data-deltx]','click',e=>confirm('Hapus transaksi ini?') && save(db.from('transactions').delete().eq('id',e.target.dataset.deltx)));
 }
 
+// ---------- LAPORAN ----------
+function filterBar(){
+  const names = [...new Set([...S.categories.map(c=>c.name), ...S.transactions.map(t=>t.category)])];
+  if(filterCat && !names.includes(filterCat)) names.push(filterCat);
+  return `<div class="card">${field('Filter kategori',`<select id="filter"><option value="">Semua kategori</option>${opts(names,filterCat)}</select>`)}</div>
+    <div class="actions"><button class="btn-primary" id="csv">Unduh CSV</button><button class="btn-primary" id="print">Cetak / PDF</button></div>`;
+}
+function downloadCsv(name, rows){
+  // awalan ' mencegah teks dijalankan sebagai rumus di Excel
+  const cell = v => { let s = String(v ?? ''); if(typeof v==='string' && /^[=+\-@]/.test(s)) s = "'"+s; return `"${s.replace(/"/g,'""')}"`; };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));
+  a.download = name; a.click();
+}
+function bindReportBar(csv){
+  on('#filter','change',e=>{ filterCat = e.target.value; render(); });
+  on('#print','click',()=>window.print());
+  on('#csv','click',csv);
+}
+// arus kas bulan ini: pemasukan, pengeluaran, setor/tarik tabungan
+function ledger(){
+  let saldo = 0;
+  const moves = [
+    ...S.transactions.map(t=>({date:t.tx_date, text:t.description||t.category, cat:t.category, who:t.by_user, out:Number(t.amount), inn:0})),
+    ...S.ef.filter(e=>e.ef_date.startsWith(period)).map(e=>{ const n = Number(e.amount); return {date:e.ef_date, text:e.description||(n<0?'Tarik tabungan':'Setor tabungan'), cat:'Tabungan', who:e.by_user, out:n>0?n:0, inn:n<0?-n:0}; }),
+  ].sort((a,b)=>a.date.localeCompare(b.date));
+  return [...S.income.map(i=>({date:'', text:i.label, cat:'Pemasukan', who:'', inn:Number(i.amount), out:0})), ...moves]
+    .map(r=>({...r, saldo: saldo += r.inn - r.out}));
+}
+function laporanKategori(panel){
+  const tx = S.transactions.filter(t=>t.category===filterCat).sort((a,b)=>a.tx_date.localeCompare(b.tx_date));
+  const all = S.allTx.filter(t=>t.category===filterCat);
+  const budget = sum(S.categories.filter(c=>c.name===filterCat), c=>c.budget), used = sum(tx);
+  const periods = [...new Set(all.map(t=>t.period))].sort();
+  panel.innerHTML = `${filterBar()}
+    ${title(esc(filterCat)+' — '+label(period))}<div class="stats">${stat('Anggaran',rp(budget))}${stat('Terpakai',rp(used))}${stat('Sisa',rp(budget-used),budget-used<0?'negative':'positive')}${stat('Jumlah transaksi',tx.length)}</div>
+    ${title('Rincian Transaksi')}${table(['Tanggal','Keterangan','Oleh','Jumlah'],
+      tx.map(t=>`<tr><td>${esc(t.tx_date)}</td><td>${esc(t.description||'-')}</td><td>${esc(t.by_user||'-')}</td>${num(t.amount)}</tr>`).join(''),
+      `<tr><td colspan="3">Total</td>${num(used)}</tr>`)}
+    ${title('Per Bulan')}${table(['Bulan','Transaksi','Total'],
+      periods.map(p=>{ const a = all.filter(t=>t.period===p); return `<tr><td>${label(p)}</td><td class="num">${a.length}</td>${num(sum(a))}</tr>`; }).join(''),
+      `<tr><td>Total</td><td class="num">${all.length}</td>${num(sum(all))}</tr>`)}`;
+  bindReportBar(()=>downloadCsv(`kas-${period}-kategori.csv`, [['Tanggal','Keterangan','Kategori','Oleh','Jumlah'],
+    ...tx.map(t=>[t.tx_date,t.description,t.category,t.by_user,Number(t.amount)]), ['','TOTAL','','',used]]));
+}
+
 function laporan(panel){
+  if(filterCat) return laporanKategori(panel);
   const tx = [...S.transactions].sort((a,b)=>a.tx_date.localeCompare(b.tx_date));
-  const income = sum(S.income), spent = sum(tx), saved = sum(S.ef.filter(e=>e.ef_date.startsWith(period)));
+  const income = sum(S.income), spent = sum(tx), saved = savedIn(period);
   const prevSpent = sum(S.allTx.filter(t=>t.period===shift(period,-1)));
   const [y,m] = period.split('-').map(Number);
   const now = todayStr(), cur = now.slice(0,7);
@@ -154,19 +218,19 @@ function laporan(panel){
   const budgetOf = n => sum(S.categories.filter(c=>c.name===n), c=>c.budget);
   const totalBudget = sum(S.categories, c=>c.budget);
   const pct = (a,b) => b>0 ? (a/b*100).toFixed(1)+'%' : '-';
-  const periods = [...new Set([...S.allIncome, ...S.allTx].map(x=>x.period))].sort();
-  let run = income;
+  const periods = [...new Set([...[...S.allIncome, ...S.allTx].map(x=>x.period), ...S.ef.map(e=>e.ef_date.slice(0,7))])].sort();
+  const book = ledger(), totalIn = sum(book,r=>r.inn), totalOut = sum(book,r=>r.out);
 
   panel.innerHTML = `
-    <div class="actions"><button class="btn-primary" id="csv">Unduh CSV</button><button class="btn-primary" id="print">Cetak / PDF</button></div>
+    ${filterBar()}
     ${title('Ringkasan ' + label(period))}<div class="stats">
       ${stat('Pengeluaran dari pemasukan',pct(spent,income))}
       ${stat('Rata-rata per hari',days?rp(spent/days):'-')}
       ${stat('Jumlah transaksi',tx.length)}
       ${stat('Pengeluaran terbesar',biggest?rp(biggest.amount)+'<br><small>'+esc(biggest.description||biggest.category)+'</small>':'-')}
       ${stat('Selisih dengan bulan lalu',(spent>prevSpent?'+':'')+rp(spent-prevSpent),spent>prevSpent?'negative':'positive')}
-      ${stat('Setor dana darurat bulan ini',rp(saved))}
-      ${stat('Sisa setelah dana darurat',rp(income-spent-saved),income-spent-saved<0?'negative':'positive')}
+      ${stat('Tabungan bulan ini',rp(saved))}
+      ${stat('Sisa setelah tabungan',rp(income-spent-saved),income-spent-saved<0?'negative':'positive')}
       ${stat('Total pengeluaran semua bulan',rp(sum(S.allTx)))}
     </div>
     ${title('Per Kategori')}${table(['Kategori','Anggaran','Terpakai','Sisa','% Terpakai','Transaksi'],
@@ -177,47 +241,55 @@ function laporan(panel){
     ${title('Per Hari')}${table(['Tanggal','Transaksi','Total'],
       Object.entries(byDay).map(([d,a])=>`<tr><td>${esc(d)}</td><td class="num">${a.length}</td>${num(sum(a))}</tr>`).join(''))}
     ${title('Buku Kas')}${table(['Tanggal','Uraian','Masuk','Keluar','Saldo'],
-      S.income.map((i,k)=>`<tr><td>-</td><td>${esc(i.label)}</td>${num(i.amount)}<td></td>${num(sum(S.income.slice(0,k+1)))}</tr>`).join('') +
-      tx.map(t=>{ run -= Number(t.amount); return `<tr><td>${esc(t.tx_date)}</td><td>${esc(t.description||t.category)}</td><td></td>${num(t.amount)}${num(run)}</tr>`; }).join(''),
-      `<tr><td colspan="2">Total</td>${num(income)}${num(spent)}${num(income-spent)}</tr>`)}
-    ${title('Rekap Semua Bulan')}${table(['Bulan','Pemasukan','Pengeluaran','Sisa'],
-      periods.map(p=>{ const i = sum(S.allIncome.filter(x=>x.period===p)), o = sum(S.allTx.filter(x=>x.period===p)); return `<tr><td>${label(p)}</td>${num(i)}${num(o)}${num(i-o)}</tr>`; }).join(''),
-      `<tr><td>Total</td>${num(sum(S.allIncome))}${num(sum(S.allTx))}${num(sum(S.allIncome)-sum(S.allTx))}</tr>`)}`;
+      book.map(r=>`<tr><td>${esc(r.date||'-')}</td><td>${esc(r.text)}</td>${r.inn?num(r.inn):'<td></td>'}${r.out?num(r.out):'<td></td>'}${num(r.saldo)}</tr>`).join(''),
+      `<tr><td colspan="2">Total</td>${num(totalIn)}${num(totalOut)}${num(totalIn-totalOut)}</tr>`)}
+    ${title('Rekap Semua Bulan')}${table(['Bulan','Pemasukan','Pengeluaran','Tabungan','Sisa'],
+      periods.map(p=>{ const i = sum(S.allIncome.filter(x=>x.period===p)), o = sum(S.allTx.filter(x=>x.period===p)), t = savedIn(p); return `<tr><td>${label(p)}</td>${num(i)}${num(o)}${num(t)}${num(i-o-t)}</tr>`; }).join(''),
+      `<tr><td>Total</td>${num(sum(S.allIncome))}${num(sum(S.allTx))}${num(sum(S.ef))}${num(sum(S.allIncome)-sum(S.allTx)-sum(S.ef))}</tr>`)}`;
 
-  on('#print','click',()=>window.print());
-  on('#csv','click',()=>{
-    // awalan ' mencegah teks dijalankan sebagai rumus di Excel
-    const cell = v => { let s = String(v ?? ''); if(typeof v==='string' && /^[=+\-@]/.test(s)) s = "'"+s; return `"${s.replace(/"/g,'""')}"`; };
-    let saldo = income;
-    const rows = [['Tanggal','Uraian','Kategori','Oleh','Masuk','Keluar','Saldo'],
-      ...S.income.map((i,k)=>['',i.label,'Pemasukan','',Number(i.amount),'',sum(S.income.slice(0,k+1))]),
-      ...tx.map(t=>{ saldo -= Number(t.amount); return [t.tx_date,t.description,t.category,t.by_user,'',Number(t.amount),saldo]; }),
-      ['','TOTAL','','',income,spent,income-spent]];
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));
-    a.download = `kas-${period}.csv`; a.click();
-  });
+  bindReportBar(()=>downloadCsv(`kas-${period}.csv`, [['Tanggal','Uraian','Kategori','Oleh','Masuk','Keluar','Saldo'],
+    ...book.map(r=>[r.date,r.text,r.cat,r.who,r.inn||'',r.out||'',r.saldo]), ['','TOTAL','','',totalIn,totalOut,totalIn-totalOut]]));
 }
 
-function darurat(panel){
-  const total = sum(S.ef), budget = sum(S.categories,c=>c.budget);
-  const target = budget>0 ? budget*6 : sum(S.income)*3;
-  const pct = target>0 ? Math.min(100,total/target*100) : 0;
-  panel.innerHTML = `${title('Dana Darurat')}<div class="card">Terkumpul <b>${rp(total)}</b> dari target ${rp(target)} (${budget>0?'6x anggaran':'3x pemasukan'} bulan ini)<div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>${pct.toFixed(1)}% tercapai</div>
-    ${title('Tambah Setoran')}<div class="card form-grid">
-    ${field('Tanggal',`<input type="date" id="date" value="${todayStr()}">`)}
-    ${field('Keterangan','<input id="desc" placeholder="Setoran bulanan">')}
-    ${field('Jumlah (Rp)','<input type="number" id="amount" min="0">')}
-    <button class="btn-primary" id="add">+ Simpan</button></div>
-    ${title('Riwayat Setoran')}${table(['Tanggal','Keterangan','Oleh','Jumlah',''],
-      S.ef.map(e=>`<tr><td>${esc(e.ef_date)}</td><td>${esc(e.description||'-')}</td><td>${esc(e.by_user||'-')}</td>${num(e.amount)}<td><button class="x" data-delef="${e.id}">✕</button></td></tr>`).join(''),
-      `<tr><td colspan="3">Total</td>${num(total)}<td></td></tr>`)}`;
-  on('#add','click',()=>{
-    const v = id => document.getElementById(id).value, amount = Number(v('amount'))||0;
-    if(amount<=0) return alert('Isi jumlah setoran terlebih dahulu.');
-    save(db.from('emergency_fund').insert({ef_date:v('date')||todayStr(), description:v('desc').trim(), amount, by_user:user}));
+function tabungan(panel){
+  const f = forms.ef, rows = S.ef, total = sum(rows);
+  const periods = [...new Set(rows.map(e=>e.ef_date.slice(0,7)))].sort();
+  let running = 0;
+  const recap = periods.map(p=>{
+    const a = rows.filter(e=>e.ef_date.startsWith(p)).map(e=>Number(e.amount));
+    const inn = a.filter(n=>n>0).reduce((x,y)=>x+y,0), out = -a.filter(n=>n<0).reduce((x,y)=>x+y,0);
+    running += inn - out;
+    return `<tr><td>${label(p)}</td>${num(inn)}${num(out)}${num(running)}</tr>`;
+  }).join('');
+  panel.innerHTML = `${title(f.id?'Edit Catatan Tabungan':'Setor / Tarik Tabungan')}<div class="card form-grid">
+    ${field('Tanggal',`<input type="date" data-f="date" id="date" value="${esc(f.date||formDate())}">`)}
+    ${field('Jenis',`<select data-f="type" id="type">${opts(['Setor','Tarik'],f.type)}</select>`)}
+    ${field('Keterangan',`<input data-f="desc" id="desc" placeholder="Tabungan bulanan" value="${esc(f.desc)}">`)}
+    ${field('Jumlah (Rp)',`<input type="number" data-f="amount" id="amount" min="0" value="${esc(f.amount)}">`)}
+    <div class="actions"><button class="btn-primary" id="add">${f.id?'Simpan Perubahan':'+ Simpan'}</button>${f.id?'<button class="btn-primary" id="cancel">Batal</button>':''}</div></div>
+    ${title('Rekap per Bulan')}${table(['Bulan','Setor','Tarik','Saldo Tabungan'], recap)}
+    ${title('Riwayat Tabungan')}${table(['Tanggal','Keterangan','Oleh','Jumlah',''],
+      rows.map(e=>`<tr><td>${esc(e.ef_date)}</td><td>${esc(e.description||(e.amount<0?'Tarik':'Setor'))}</td><td>${esc(e.by_user||'-')}</td>${num(e.amount)}<td style="white-space:nowrap"><button class="x" data-edit="${e.id}">✎ Edit</button> <button class="x" data-delef="${e.id}">✕</button></td></tr>`).join(''),
+      `<tr><td colspan="3">Total Tabungan</td>${num(total)}<td></td></tr>`)}`;
+  keep('ef');
+  on('#add','click',async ()=>{
+    const v = id => document.getElementById(id).value;
+    let amount = Number(v('amount'))||0;
+    if(amount<=0) return alert('Isi jumlah terlebih dahulu.');
+    if(v('type')==='Tarik') amount = -amount;
+    const draft = forms.ef, id = draft.id;
+    const row = {ef_date:v('date')||formDate(), description:v('desc').trim(), amount};
+    forms.ef = {};
+    const ok = await save(id ? db.from('emergency_fund').update(row).eq('id',id) : db.from('emergency_fund').insert({...row, by_user:user}));
+    if(!ok){ forms.ef = draft; render(); }
   });
-  on('[data-delef]','click',e=>confirm('Hapus setoran ini?') && save(db.from('emergency_fund').delete().eq('id',e.target.dataset.delef)));
+  on('#cancel','click',()=>{ forms.ef = {}; render(); });
+  on('[data-edit]','click',e=>{
+    const r = rows.find(x=>String(x.id)===e.target.dataset.edit);
+    forms.ef = {id:r.id, date:r.ef_date, type:r.amount<0?'Tarik':'Setor', desc:r.description||'', amount:Math.abs(r.amount)};
+    render(); window.scrollTo({top:0,behavior:'smooth'});
+  });
+  on('[data-delef]','click',e=>confirm('Hapus catatan ini?') && save(db.from('emergency_fund').delete().eq('id',e.target.dataset.delef)));
 }
 
 // ---------- MULAI ----------
