@@ -71,7 +71,7 @@ const title = t => `<h2 class="section-title">${t}</h2>`;
 const field = (l, html) => `<div class="field"><label>${l}</label>${html}</div>`;
 
 function render(){
-  const income = sum(S.income), spent = sum(S.transactions), bal = income - spent - savedIn(period);
+  const income = sum(S.income), spent = sum(S.transactions), bal = income - spent;
   const tabs = [['anggaran','Amplop Anggaran'],['transaksi','Transaksi'],['laporan','Laporan'],['tabungan','Tabungan']];
   document.getElementById('app').innerHTML = `
     <header>
@@ -176,12 +176,11 @@ function bindReportBar(csv){
   on('#print','click',()=>window.print());
   on('#csv','click',csv);
 }
-// arus kas bulan ini: pemasukan, pengeluaran, setor/tarik tabungan
+// arus kas bulan ini: pemasukan dan pengeluaran (tabungan hanya catatan)
 function ledger(){
   let saldo = 0;
   const moves = [
     ...S.transactions.map(t=>({date:t.tx_date, text:t.description||t.category, cat:t.category, who:t.by_user, out:Number(t.amount), inn:0})),
-    ...S.ef.filter(e=>e.ef_date.startsWith(period)).map(e=>{ const n = Number(e.amount); return {date:e.ef_date, text:e.description||(n<0?'Tarik tabungan':'Setor tabungan'), cat:'Tabungan', who:e.by_user, out:n>0?n:0, inn:n<0?-n:0}; }),
   ].sort((a,b)=>a.date.localeCompare(b.date));
   return [...S.income.map(i=>({date:'', text:i.label, cat:'Pemasukan', who:'', inn:Number(i.amount), out:0})), ...moves]
     .map(r=>({...r, saldo: saldo += r.inn - r.out}));
@@ -230,7 +229,6 @@ function laporan(panel){
       ${stat('Pengeluaran terbesar',biggest?rp(biggest.amount)+'<br><small>'+esc(biggest.description||biggest.category)+'</small>':'-')}
       ${stat('Selisih dengan bulan lalu',(spent>prevSpent?'+':'')+rp(spent-prevSpent),spent>prevSpent?'negative':'positive')}
       ${stat('Tabungan bulan ini',rp(saved))}
-      ${stat('Sisa setelah tabungan',rp(income-spent-saved),income-spent-saved<0?'negative':'positive')}
       ${stat('Total pengeluaran semua bulan',rp(sum(S.allTx)))}
     </div>
     ${title('Per Kategori')}${table(['Kategori','Anggaran','Terpakai','Sisa','% Terpakai','Transaksi'],
@@ -243,9 +241,9 @@ function laporan(panel){
     ${title('Buku Kas')}${table(['Tanggal','Uraian','Masuk','Keluar','Saldo'],
       book.map(r=>`<tr><td>${esc(r.date||'-')}</td><td>${esc(r.text)}</td>${r.inn?num(r.inn):'<td></td>'}${r.out?num(r.out):'<td></td>'}${num(r.saldo)}</tr>`).join(''),
       `<tr><td colspan="2">Total</td>${num(totalIn)}${num(totalOut)}${num(totalIn-totalOut)}</tr>`)}
-    ${title('Rekap Semua Bulan')}${table(['Bulan','Pemasukan','Pengeluaran','Tabungan','Sisa'],
-      periods.map(p=>{ const i = sum(S.allIncome.filter(x=>x.period===p)), o = sum(S.allTx.filter(x=>x.period===p)), t = savedIn(p); return `<tr><td>${label(p)}</td>${num(i)}${num(o)}${num(t)}${num(i-o-t)}</tr>`; }).join(''),
-      `<tr><td>Total</td>${num(sum(S.allIncome))}${num(sum(S.allTx))}${num(sum(S.ef))}${num(sum(S.allIncome)-sum(S.allTx)-sum(S.ef))}</tr>`)}`;
+    ${title('Rekap Semua Bulan')}${table(['Bulan','Pemasukan','Pengeluaran','Sisa','Tabungan (catatan)'],
+      periods.map(p=>{ const i = sum(S.allIncome.filter(x=>x.period===p)), o = sum(S.allTx.filter(x=>x.period===p)), t = savedIn(p); return `<tr><td>${label(p)}</td>${num(i)}${num(o)}${num(i-o)}${num(t)}</tr>`; }).join(''),
+      `<tr><td>Total</td>${num(sum(S.allIncome))}${num(sum(S.allTx))}${num(sum(S.allIncome)-sum(S.allTx))}${num(sum(S.ef))}</tr>`)}`;
 
   bindReportBar(()=>downloadCsv(`kas-${period}.csv`, [['Tanggal','Uraian','Kategori','Oleh','Masuk','Keluar','Saldo'],
     ...book.map(r=>[r.date,r.text,r.cat,r.who,r.inn||'',r.out||'',r.saldo]), ['','TOTAL','','',totalIn,totalOut,totalIn-totalOut]]));
